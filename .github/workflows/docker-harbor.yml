@@ -54,7 +54,8 @@ jobs:
           docker run -d --name "$NAME" "$IMAGE_SHA" >/dev/null
           ok=0
           for i in $(seq 1 150); do
-            if docker exec "$NAME" bash -c 'exec 3<>/dev/tcp/127.0.0.1/8848' 2>/dev/null; then
+            if docker exec "$NAME" bash -c 'exec 3<>/dev/tcp/127.0.0.1/8848 && exec 3<&-' 2>/dev/null \
+              && docker exec "$NAME" bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && exec 3<&-' 2>/dev/null; then
               ok=1
               break
             fi

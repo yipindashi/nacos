@@ -22,7 +22,6 @@ JAVA_OPTS=(
   "${NACOS_MEMORY_ARGS[@]}"
   "-Dnacos.home=${NACOS_HOME}"
   "-Dnacos.deployment.type=${NACOS_DEPLOYMENT_TYPE}"
-  "-Dnacos.functionMode=${NACOS_FUNCTION_MODE}"
   "-Dnacos.plugin.auth.nacos.token.secret.key=${NACOS_TOKEN_SECRET_KEY}"
   "-Dnacos.core.auth.server.identity.key=${NACOS_SERVER_IDENTITY_KEY}"
   "-Dnacos.core.auth.server.identity.value=${NACOS_SERVER_IDENTITY_VALUE}"
@@ -34,6 +33,11 @@ JAVA_OPTS=(
 
 if [ "${NACOS_MODE}" = "standalone" ]; then
   JAVA_OPTS+=("-Dnacos.standalone=true")
+fi
+
+# 与上游 startup.sh 一致：functionMode=all 表示不设置该属性（Nacos 将 all 视为非法值并排除 naming 模块）
+if [ -n "${NACOS_FUNCTION_MODE}" ] && [ "${NACOS_FUNCTION_MODE}" != "all" ]; then
+  JAVA_OPTS+=("-Dnacos.functionMode=${NACOS_FUNCTION_MODE}")
 fi
 
 mkdir -p "${NACOS_HOME}/logs" "${NACOS_HOME}/data"
