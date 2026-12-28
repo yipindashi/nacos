@@ -131,7 +131,7 @@ metadata:
   labels:
     app: nacos
 spec:
-  type: ClusterIP
+  type: NodePort
   selector:
     app: nacos
   ports:
@@ -150,4 +150,5 @@ spec:
     - name: console
       port: 8080
       targetPort: 8080
+      nodePort: 30060
       protocol: TCP
