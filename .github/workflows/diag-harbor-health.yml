@@ -21,11 +21,12 @@ jobs:
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
           echo --- init container logs
           k3s kubectl -n harbor logs harbor-database-0 -c data-permissions-ensurer --tail=40 2>&1
-          echo --- pod securityContext
-          k3s kubectl -n harbor get pod harbor-database-0 -o jsonpath='{.spec.securityContext}{"\n"}' 2>&1
-          k3s kubectl -n harbor get pod harbor-database-0 -o jsonpath='{.spec.initContainers[*].securityContext}{"\n"}' 2>&1
-          echo --- inspect data dir via debug pod
-          k3s kubectl -n harbor delete pod harbor-db-debug --ignore-not-found 2>&1
+          echo --- pod spec securityContext
+          k3s kubectl -n harbor get pod harbor-database-0 -o jsonpath='{.spec.securityContext}{"\n"}{.spec.initContainers[*].securityContext}{"\n"}{.spec.containers[*].securityContext}{"\n"}' 2>&1
+          echo --- pvc accessMode
+          k3s kubectl -n harbor get pvc database-data-harbor-database-0 -o jsonpath='{.spec.accessModes}{"\n"}' 2>&1
+          echo --- debug pod listing
+          k3s kubectl -n harbor delete pod harbor-db-debug --ignore-not-found >/dev/null 2>&1
           cat > /tmp/harbor-db-debug.yaml <<'YAML'
           apiVersion: v1
           kind: Pod
@@ -38,11 +39,10 @@ jobs:
             containers:
             - name: sh
               image: docker.io/goharbor/harbor-db:v2.15.4
-              command: ["sh","-c","ls -ldn /var/lib/postgresql/data /var/lib/postgresql/data/pgdata /var/lib/postgresql/data/pgdata/pg18 2>&1; id; stat -c '%a %u %g %n' /var/lib/postgresql/data/pgdata /var/lib/postgresql/data/pgdata/* 2>&1 | head -20"]
+              command: ["sh","-c","id; ls -ldn /var/lib/postgresql/data /var/lib/postgresql/data/pgdata /var/lib/postgresql/data/pgdata/pg18 2>&1; stat -c '%a %u %g %n' /var/lib/postgresql/data/pgdata 2>&1"]
               securityContext:
                 runAsUser: 0
                 runAsNonRoot: false
-                allowPrivilegeEscalation: true
               volumeMounts:
               - name: data
                 mountPath: /var/lib/postgresql/data
@@ -67,4 +67,4 @@ jobs:
           IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(python.*3\.11.*slim|alpine|busybox|ubuntu)' | head -1)
           echo "IMG=$IMG"
           docker run --rm --privileged --pid=host --net=host -v /:/host -v /tmp/diag.sh:/diag.sh:ro "$IMG" \
-            sh -c 'cp /diag.sh /host/tmp/diag.sh && chroot /host sh /tmp/diag.sh' 2>&1 | head -300
+            sh -c 'chroot /host sh /tmp/diag.sh' 2>&1 | head -300
