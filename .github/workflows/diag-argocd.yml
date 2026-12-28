@@ -13,27 +13,24 @@ permissions:
 jobs:
   diag:
     runs-on: [self-hosted]
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - name: ArgoCD diag
+      - name: Warm argo repo cache
         run: |
           set +e
-          cat > /tmp/argocd-diag.sh <<'EOS'
+          cat > /tmp/argocd-warm.sh <<'EOS'
           set +e
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          echo --- pods
-          k3s kubectl -n argocd get pods -o wide 2>&1
-          echo --- repo-server logs
-          k3s kubectl -n argocd logs deployment/argocd-repo-server --tail=150 2>&1 | tail -70
-          echo --- app nacos
-          k3s kubectl -n argocd get application nacos -o jsonpath='{.status.conditions}' 2>&1; echo
-          echo --- repo-server args
-          k3s kubectl -n argocd get deployment argocd-repo-server -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}' 2>&1
-          echo --- controller args
-          k3s kubectl -n argocd get deployment argocd-application-controller -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}' 2>&1
+          echo --- cmd-params timeout keys
+          k3s kubectl -n argocd get cm argocd-cmd-params-cm -o yaml 2>&1 | grep -i -E 'timeout|git' | head -20
+          echo --- repo dir
+          k3s kubectl -n argocd exec deploy/argocd-repo-server -- sh -c 'ls -la /tmp/_argocd-repo 2>&1; du -sh /tmp/_argocd-repo/* 2>&1' 2>&1
+          echo --- fetch
+          k3s kubectl -n argocd exec deploy/argocd-repo-server -- sh -c 'for d in /tmp/_argocd-repo/*; do if [ -d "$d" ] && [ -d "$d/.git" ]; then echo "repo: $d"; git -C "$d" remote -v; fi; done' 2>&1
+          k3s kubectl -n argocd exec deploy/argocd-repo-server -- sh -c 'for d in /tmp/_argocd-repo/*; do if [ -d "$d" ] && [ -d "$d/.git" ]; then if git -C "$d" remote -v | grep -q nacos; then echo "warming $d"; timeout 720 git -C "$d" fetch origin --tags --force --prune 2>&1 && echo FETCH_OK || echo FETCH_FAIL; fi; fi; done' 2>&1
+          echo --- done
           EOS
-          ls -l /tmp/argocd-diag.sh
           IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(python.*3\.11.*slim|alpine|busybox|ubuntu)' | head -1)
           echo "IMG=$IMG"
           docker run -i --rm --privileged --pid=host --net=host -v /:/host "$IMG" \
-            sh -c 'chroot /host sh -s' < /tmp/argocd-diag.sh 2>&1 | head -300
+            sh -c 'chroot /host sh -s' < /tmp/argocd-warm.sh 2>&1 | head -300
