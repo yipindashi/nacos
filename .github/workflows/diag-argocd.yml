@@ -15,24 +15,33 @@ jobs:
     runs-on: [self-hosted]
     timeout-minutes: 20
     steps:
-      - name: Check nacos app and repo-server logs
+      - name: Check nacos namespace and argocd controller
         run: |
           set +e
           cat > /tmp/argocd-check.sh <<'EOS'
           set +e
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          echo --- app nacos
-          k3s kubectl -n argocd get application nacos -o jsonpath='{.status.sync.status}{" | "}{.status.health.status}{" | "}{.status.sync.revision}{"\n"}{.status.conditions}{"\n"}' 2>&1
-          echo --- repo-server env
-          k3s kubectl -n argocd get deploy argocd-repo-server -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}' 2>&1
-          echo --- repo-server logs tail
-          k3s kubectl -n argocd logs deploy/argocd-repo-server --tail=60 2>&1 | cut -c1-400 | tail -60
-          echo --- pods
-          k3s kubectl -n argocd get pods 2>&1
-          echo --- app list
-          k3s kubectl -n argocd get applications 2>&1
+          echo "--- nacos ns objects"
+          k3s kubectl -n nacos get all,pvc,events 2>&1 | cut -c1-300 | head -40
+          echo "--- nacos deploy describe"
+          k3s kubectl -n nacos describe deploy nacos 2>&1 | cut -c1-300 | head -60
+          echo "--- nacos pods"
+          k3s kubectl -n nacos get pods -o wide 2>&1 | cut -c1-300
+          echo "--- nacos pod logs"
+          for p in $(k3s kubectl -n nacos get pods -o name 2>/dev/null | head -3); do
+            echo "### $p"
+            k3s kubectl -n nacos logs "$p" --tail=60 2>&1 | cut -c1-300 | tail -40
+          done
+          echo "--- argocd app nacos"
+          k3s kubectl -n argocd get application nacos -o jsonpath='{.status.sync.status}{" | "}{.status.health.status}{" | "}{.status.sync.revision}{"\n"}' 2>&1
+          k3s kubectl -n argocd get application nacos -o jsonpath='{.status.operationState.phase}{" | "}{.status.operationState.message}{"\n"}' 2>&1
+          k3s kubectl -n argocd get application nacos -o jsonpath='{.metadata.resourceVersion}{" | gen "}{.metadata.generation}{"\n"}' 2>&1
+          echo "--- argocd controller logs tail"
+          k3s kubectl -n argocd logs statefulset/argocd-application-controller --tail=80 2>&1 | cut -c1-400 | tail -60
+          echo "--- argocd pods"
+          k3s kubectl -n argocd get pods 2>&1 | cut -c1-200
           EOS
           IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(python.*3\.11.*slim|alpine|busybox|ubuntu)' | head -1)
           echo "IMG=$IMG"
           docker run -i --rm --privileged --pid=host --net=host -v /:/host "$IMG" \
-            sh -c 'chroot /host sh -s' < /tmp/argocd-check.sh 2>&1 | head -300
+            sh -c 'chroot /host sh -s' < /tmp/argocd-check.sh 2>&1 | head -400
