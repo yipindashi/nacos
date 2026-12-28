@@ -1,0 +1,10 @@
+.git
+.github
+**/target
+**/node_modules
+console-ui
+console-ui-next
+.idea
+.vscode
+logs
+*.log
