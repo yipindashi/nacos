@@ -1,0 +1,153 @@
+# Nacos k3s 清单（单节点 standalone，Derby 内嵌存储落盘 PVC）
+# 用法：ArgoCD 应用指向本文件（directory.include: k3s.yaml）或 kubectl apply -f k3s.yaml
+# 镜像来自 Harbor：10.20.30.1:30003/library/nacos:<提交短 SHA>
+# 认证参数默认走镜像内入口脚本的占位值；如需覆盖，在 namespace nacos 创建 Secret nacos-secret，
+# 键为 token-secret-key（Base64 且原串 >32 字符）、identity-key、identity-value（Secret 不存在时 Pod 仍可启动）。
+# 端口：8848 主 HTTP/API（上下文 /nacos），9848 客户端 gRPC，9849 服务端 gRPC，8080 控制台
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nacos
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nacos-data
+  namespace: nacos
+  labels:
+    app: nacos
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nacos
+  namespace: nacos
+  labels:
+    app: nacos
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: nacos
+  template:
+    metadata:
+      labels:
+        app: nacos
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: nacos
+          image: 10.20.30.1:30003/library/nacos:ef5232034fbf
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NACOS_MODE
+              value: standalone
+            - name: NACOS_TOKEN_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nacos-secret
+                  key: token-secret-key
+                  optional: true
+            - name: NACOS_SERVER_IDENTITY_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nacos-secret
+                  key: identity-key
+                  optional: true
+            - name: NACOS_SERVER_IDENTITY_VALUE
+              valueFrom:
+                secretKeyRef:
+                  name: nacos-secret
+                  key: identity-value
+                  optional: true
+          ports:
+            - name: http
+              containerPort: 8848
+              protocol: TCP
+            - name: grpc-client
+              containerPort: 9848
+              protocol: TCP
+            - name: grpc-server
+              containerPort: 9849
+              protocol: TCP
+            - name: console
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: http
+              periodSeconds: 10
+              timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+              initialDelaySeconds: 60
+              periodSeconds: 20
+              timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /opt/nacos/data
+            - name: logs
+              mountPath: /opt/nacos/logs
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: nacos-data
+        - name: logs
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nacos
+  namespace: nacos
+  labels:
+    app: nacos
+spec:
+  type: ClusterIP
+  selector:
+    app: nacos
+  ports:
+    - name: http
+      port: 8848
+      targetPort: 8848
+      protocol: TCP
+    - name: grpc-client
+      port: 9848
+      targetPort: 9848
+      protocol: TCP
+    - name: grpc-server
+      port: 9849
+      targetPort: 9849
+      protocol: TCP
+    - name: console
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
