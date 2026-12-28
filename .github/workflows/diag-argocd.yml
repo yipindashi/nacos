@@ -13,24 +13,26 @@ permissions:
 jobs:
   diag:
     runs-on: [self-hosted]
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
-      - name: ArgoCD repo-server diag
+      - name: ArgoCD diag
         run: |
           set +e
           cat > /tmp/argocd-diag.sh <<'EOS'
           set +e
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          echo "--- pods"
-          kubectl -n argocd get pods -o wide 2>&1
-          echo "--- repo-server logs"
-          kubectl -n argocd logs deployment/argocd-repo-server --tail=120 2>&1 | tail -60
-          echo "--- app nacos"
-          kubectl -n argocd get application nacos -o jsonpath='{.status.conditions}' 2>&1; echo
-          echo "--- repo-server args/env"
-          kubectl -n argocd get deployment argocd-repo-server -o jsonpath='{.spec.template.spec.containers[0].command}{" "}{.spec.template.spec.containers[0].args}{"\n"}' 2>&1
-          echo "--- controller args"
-          kubectl -n argocd get deployment argocd-application-controller -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}' 2>&1
+          echo --- pods
+          k3s kubectl -n argocd get pods -o wide 2>&1
+          echo --- repo-server logs
+          k3s kubectl -n argocd logs deployment/argocd-repo-server --tail=150 2>&1 | tail -70
+          echo --- app nacos
+          k3s kubectl -n argocd get application nacos -o jsonpath='{.status.conditions}' 2>&1; echo
+          echo --- repo-server args
+          k3s kubectl -n argocd get deployment argocd-repo-server -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}' 2>&1
+          echo --- controller args
+          k3s kubectl -n argocd get deployment argocd-application-controller -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}' 2>&1
           EOS
-          cp /tmp/argocd-diag.sh /host/tmp/argocd-diag.sh
-          chroot /host sh /tmp/argocd-diag.sh 2>&1
+          IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(python.*3\.11.*slim|alpine|busybox|ubuntu)' | head -1)
+          echo "IMG=$IMG"
+          docker run --rm --privileged --pid=host --net=host -v /:/host -v /tmp/argocd-diag.sh:/diag.sh:ro "$IMG" \
+            sh -c 'chroot /host sh /diag.sh' 2>&1 | head -300
