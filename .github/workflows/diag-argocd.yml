@@ -15,20 +15,22 @@ jobs:
     runs-on: [self-hosted]
     timeout-minutes: 20
     steps:
-      - name: Warm argo repo cache
+      - name: Argo repo-server env probe
         run: |
           set +e
           cat > /tmp/argocd-warm.sh <<'EOS'
           set +e
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          echo --- cmd-params timeout keys
-          k3s kubectl -n argocd get cm argocd-cmd-params-cm -o yaml 2>&1 | grep -i -E 'timeout|git' | head -20
-          echo --- repo dir
-          k3s kubectl -n argocd exec deploy/argocd-repo-server -- sh -c 'ls -la /tmp/_argocd-repo 2>&1; du -sh /tmp/_argocd-repo/* 2>&1' 2>&1
-          echo --- fetch
-          k3s kubectl -n argocd exec deploy/argocd-repo-server -- sh -c 'for d in /tmp/_argocd-repo/*; do if [ -d "$d" ] && [ -d "$d/.git" ]; then echo "repo: $d"; git -C "$d" remote -v; fi; done' 2>&1
-          k3s kubectl -n argocd exec deploy/argocd-repo-server -- sh -c 'for d in /tmp/_argocd-repo/*; do if [ -d "$d" ] && [ -d "$d/.git" ]; then if git -C "$d" remote -v | grep -q nacos; then echo "warming $d"; timeout 720 git -C "$d" fetch origin --tags --force --prune 2>&1 && echo FETCH_OK || echo FETCH_FAIL; fi; fi; done' 2>&1
-          echo --- done
+          echo --- repo-server env
+          k3s kubectl -n argocd get deploy argocd-repo-server -o jsonpath='{.spec.template.spec.containers[0].env}' 2>&1; echo
+          echo --- repo-server secctx
+          k3s kubectl -n argocd get deploy argocd-repo-server -o jsonpath='{.spec.template.spec.securityContext}{" | "}{.spec.template.spec.containers[0].securityContext}{"\n"}' 2>&1
+          echo --- strings timeout env
+          k3s kubectl -n argocd exec deploy/argocd-repo-server -c argocd-repo-server -- sh -c 'strings /usr/local/bin/argocd-repo-server 2>/dev/null | grep -E "ARGOCD_.*(TIMEOUT|GIT)" | sort -u | head -30' 2>&1
+          echo --- repo dir perms
+          k3s kubectl -n argocd exec deploy/argocd-repo-server -c argocd-repo-server -- sh -c 'id; ls -ld /tmp /tmp/_argocd-repo 2>&1' 2>&1
+          echo --- cm keys
+          k3s kubectl -n argocd get cm -o name 2>&1
           EOS
           IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(python.*3\.11.*slim|alpine|busybox|ubuntu)' | head -1)
           echo "IMG=$IMG"
