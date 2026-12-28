@@ -13,80 +13,26 @@ permissions:
 jobs:
   diag:
     runs-on: [self-hosted]
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
-      - name: Prepare repair script
-        run: |
-          cat > /tmp/diag.sh <<'SCRIPT'
-          export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-
-          echo --- step1 patch sts init container to run as root
-          k3s kubectl -n harbor patch sts harbor-database --type=strategic -p '{"spec":{"template":{"spec":{"initContainers":[{"name":"data-permissions-ensurer","securityContext":{"runAsUser":0,"runAsNonRoot":false,"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"],"add":["CHOWN","FOWNER","DAC_OVERRIDE"]}}}]}}}}' 2>&1
-
-          echo --- step2 fix directory ownership with root pod
-          k3s kubectl -n harbor delete pod harbor-db-fix --ignore-not-found >/dev/null 2>&1
-          cat > /tmp/harbor-db-fix.yaml <<'YAML'
-          apiVersion: v1
-          kind: Pod
-          metadata:
-            name: harbor-db-fix
-            namespace: harbor
-          spec:
-            restartPolicy: Never
-            terminationGracePeriodSeconds: 1
-            containers:
-            - name: sh
-              image: docker.io/goharbor/harbor-db:v2.15.4
-              command: ["sh","-c","chown -R 999:999 /var/lib/postgresql/data/pgdata; chmod -R 700 /var/lib/postgresql/data/pgdata; chmod 700 /var/lib/postgresql/data/pgdata; stat -c '%a %u %g %n' /var/lib/postgresql/data/pgdata /var/lib/postgresql/data/pgdata/pg18 2>&1"]
-              securityContext:
-                runAsUser: 0
-                runAsNonRoot: false
-              volumeMounts:
-              - name: data
-                mountPath: /var/lib/postgresql/data
-            volumes:
-            - name: data
-              persistentVolumeClaim:
-                claimName: database-data-harbor-database-0
-          YAML
-          k3s kubectl apply -f /tmp/harbor-db-fix.yaml 2>&1
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            sleep 4
-            ph=$(k3s kubectl -n harbor get pod harbor-db-fix -o jsonpath='{.status.phase}' 2>&1)
-            echo "fix pod phase: $ph"
-            if [ "$ph" = "Succeeded" ] || [ "$ph" = "Failed" ]; then break; fi
-          done
-          k3s kubectl -n harbor logs harbor-db-fix 2>&1 | head -20
-          k3s kubectl -n harbor delete pod harbor-db-fix --wait=false 2>&1
-
-          echo --- step3 restart database pod
-          k3s kubectl -n harbor delete pod harbor-database-0 2>&1
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
-            sleep 6
-            st=$(k3s kubectl -n harbor get pod harbor-database-0 -o jsonpath='{.status.containerStatuses[*].ready}{"\n"}{.status.containerStatuses[*].restartCount}{"\n"}' 2>&1 | tr '\n' ' ')
-            echo "db pod ready/restarts: $st"
-            case "$st" in *true*) break;; esac
-          done
-          k3s kubectl -n harbor get pod harbor-database-0 2>&1
-          k3s kubectl -n harbor logs harbor-database-0 --tail=15 2>&1
-          echo --- step4 harbor pods
-          k3s kubectl -n harbor get pods 2>&1
-          SCRIPT
-
-      - name: Harbor db repair
+      - name: Harbor health and nacos image push
         run: |
           set +e
-          IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(python.*3\.11.*slim|alpine|busybox|ubuntu)' | head -1)
-          echo "IMG=$IMG"
-          docker run --rm --privileged --pid=host --net=host -v /:/host -v /tmp/diag.sh:/diag.sh:ro "$IMG" \
-            sh -c 'chroot /host sh /tmp/diag.sh' 2>&1 | head -300
-
-      - name: Harbor probe
-        if: always()
-        run: |
-          set +e
-          for p in /api/v2.0/health /api/v2.0/systeminfo /v2/ ; do
-            echo "--- $p"
-            curl -sS -m 8 --noproxy '*' -o /tmp/probe.out -w "http %{http_code}\n" "http://10.20.30.1:30003$p"
-            head -c 300 /tmp/probe.out; echo
+          echo --- harbor health
+          curl -sS -m 8 --noproxy '*' -o /tmp/h.out -w "http %{http_code}\n" "http://10.20.30.1:30003/api/v2.0/health"
+          head -c 400 /tmp/h.out; echo
+          echo --- local nacos images
+          docker images --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.CreatedSince}}' 2>&1 | grep -i nacos
+          echo --- push existing nacos image
+          for t in $(docker images --format '{{.Repository}}:{{.Tag}}' 2>&1 | grep '^10.20.30.1:30003/library/nacos:'); do
+            if [ "$t" = "10.20.30.1:30003/library/nacos:latest" ]; then continue; fi
+            echo "pushing $t"
+            if docker push "$t" 2>&1 | tail -3; then
+              echo "push ok: $t"
+            else
+              echo "push failed: $t"
+            fi
           done
+          echo --- catalog check
+          curl -sS -m 10 --noproxy '*' -o /tmp/c.out -w "http %{http_code}\n" "http://10.20.30.1:30003/v2/library/nacos/tags/list"
+          head -c 400 /tmp/c.out; echo
