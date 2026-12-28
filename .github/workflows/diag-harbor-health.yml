@@ -19,49 +19,21 @@ jobs:
         run: |
           cat > /tmp/diag.sh <<'SCRIPT'
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          echo --- init container logs
-          k3s kubectl -n harbor logs harbor-database-0 -c data-permissions-ensurer --tail=40 2>&1
-          echo --- pod spec securityContext
-          k3s kubectl -n harbor get pod harbor-database-0 -o jsonpath='{.spec.securityContext}{"\n"}{.spec.initContainers[*].securityContext}{"\n"}{.spec.containers[*].securityContext}{"\n"}' 2>&1
-          echo --- pvc accessMode
-          k3s kubectl -n harbor get pvc database-data-harbor-database-0 -o jsonpath='{.spec.accessModes}{"\n"}' 2>&1
-          echo --- debug pod listing
-          k3s kubectl -n harbor delete pod harbor-db-debug --ignore-not-found >/dev/null 2>&1
-          cat > /tmp/harbor-db-debug.yaml <<'YAML'
-          apiVersion: v1
-          kind: Pod
-          metadata:
-            name: harbor-db-debug
-            namespace: harbor
-          spec:
-            restartPolicy: Never
-            terminationGracePeriodSeconds: 1
-            containers:
-            - name: sh
-              image: docker.io/goharbor/harbor-db:v2.15.4
-              command: ["sh","-c","id; ls -ldn /var/lib/postgresql/data /var/lib/postgresql/data/pgdata /var/lib/postgresql/data/pgdata/pg18 2>&1; stat -c '%a %u %g %n' /var/lib/postgresql/data/pgdata 2>&1"]
-              securityContext:
-                runAsUser: 0
-                runAsNonRoot: false
-              volumeMounts:
-              - name: data
-                mountPath: /var/lib/postgresql/data
-            volumes:
-            - name: data
-              persistentVolumeClaim:
-                claimName: database-data-harbor-database-0
-          YAML
-          k3s kubectl apply -f /tmp/harbor-db-debug.yaml 2>&1
-          sleep 10
-          k3s kubectl -n harbor logs harbor-db-debug 2>&1 | head -40
-          k3s kubectl -n harbor get pod harbor-db-debug 2>&1
-          k3s kubectl -n harbor delete pod harbor-db-debug --wait=false 2>&1
-          echo --- helm presence
-          which helm 2>&1
-          ls /usr/local/bin 2>&1 | head -20
+          echo --- init container status
+          k3s kubectl -n harbor get pod harbor-database-0 -o jsonpath='{range .status.initContainerStatuses[*]}{.name} restartCount={.restartCount} state={.state} lastState={.lastState}{"\n"}{end}' 2>&1
+          echo --- sts init container securityContext (current)
+          k3s kubectl -n harbor get sts harbor-database -o jsonpath='{.spec.template.spec.initContainers[*].name}{" "}{.spec.template.spec.initContainers[*].securityContext}{"\n"}' 2>&1
+          echo --- argocd apps mentioning harbor
+          k3s kubectl -n argocd get applications 2>&1 | head -20
+          echo --- harbor helm release secret
+          k3s kubectl -n harbor get secret -l owner=helm,name=harbor 2>&1 | head -10
+          echo --- helm binary
+          find /usr /opt /home /root -maxdepth 4 -name helm -type f 2>/dev/null | head -5
+          echo --- harbor db last exit reason
+          k3s kubectl -n harbor get pod harbor-database-0 -o jsonpath='{range .status.containerStatuses[*]}{.name} restarts={.restartCount} lastTerm={.lastState.terminated.reason} exit={.lastState.terminated.exitCode} msg={.lastState.terminated.message}{"\n"}{end}' 2>&1
           SCRIPT
 
-      - name: Harbor db perms inspection
+      - name: Harbor db state inspection
         run: |
           set +e
           IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(python.*3\.11.*slim|alpine|busybox|ubuntu)' | head -1)
