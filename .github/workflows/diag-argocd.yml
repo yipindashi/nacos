@@ -15,32 +15,24 @@ jobs:
     runs-on: [self-hosted]
     timeout-minutes: 20
     steps:
-      - name: Raise argocd repo-server fetch timeout
+      - name: Check nacos app and repo-server logs
         run: |
           set +e
-          cat > /tmp/argocd-timeout.sh <<'EOS'
+          cat > /tmp/argocd-check.sh <<'EOS'
           set +e
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          echo --- set env
-          k3s kubectl -n argocd set env deploy/argocd-repo-server ARGOCD_EXEC_TIMEOUT=300s 2>&1
-          echo --- patch cm
-          k3s kubectl -n argocd patch cm argocd-cmd-params-cm --type merge -p '{"data":{"controller.repo.server.timeout.seconds":"300","server.repo.server.timeout.seconds":"300"}}' 2>&1
-          echo --- cm data
-          k3s kubectl -n argocd get cm argocd-cmd-params-cm -o jsonpath='{.data}' 2>&1; echo
-          echo --- restart
-          k3s kubectl -n argocd rollout restart deploy/argocd-repo-server deploy/argocd-server statefulset/argocd-application-controller 2>&1
-          echo --- rollout repo
-          k3s kubectl -n argocd rollout status deploy/argocd-repo-server --timeout=240s 2>&1
-          echo --- rollout server
-          k3s kubectl -n argocd rollout status deploy/argocd-server --timeout=240s 2>&1
-          echo --- rollout controller
-          k3s kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=240s 2>&1
-          echo --- verify env
-          k3s kubectl -n argocd get deploy argocd-repo-server -o jsonpath='{.spec.template.spec.containers[0].env}' 2>&1; echo
+          echo --- app nacos
+          k3s kubectl -n argocd get application nacos -o jsonpath='{.status.sync.status}{" | "}{.status.health.status}{" | "}{.status.sync.revision}{"\n"}{.status.conditions}{"\n"}' 2>&1
+          echo --- repo-server env
+          k3s kubectl -n argocd get deploy argocd-repo-server -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}' 2>&1
+          echo --- repo-server logs tail
+          k3s kubectl -n argocd logs deploy/argocd-repo-server --tail=60 2>&1 | cut -c1-400 | tail -60
           echo --- pods
           k3s kubectl -n argocd get pods 2>&1
+          echo --- app list
+          k3s kubectl -n argocd get applications 2>&1
           EOS
           IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(python.*3\.11.*slim|alpine|busybox|ubuntu)' | head -1)
           echo "IMG=$IMG"
           docker run -i --rm --privileged --pid=host --net=host -v /:/host "$IMG" \
-            sh -c 'chroot /host sh -s' < /tmp/argocd-timeout.sh 2>&1 | head -400
+            sh -c 'chroot /host sh -s' < /tmp/argocd-check.sh 2>&1 | head -300
