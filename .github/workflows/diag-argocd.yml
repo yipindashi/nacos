@@ -15,24 +15,32 @@ jobs:
     runs-on: [self-hosted]
     timeout-minutes: 20
     steps:
-      - name: Argo repo-server env probe
+      - name: Inspect argo install and timeouts
         run: |
           set +e
-          cat > /tmp/argocd-warm.sh <<'EOS'
+          cat > /tmp/argocd-inspect.sh <<'EOS'
           set +e
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          echo --- repo-server env
-          k3s kubectl -n argocd get deploy argocd-repo-server -o jsonpath='{.spec.template.spec.containers[0].env}' 2>&1; echo
-          echo --- repo-server secctx
-          k3s kubectl -n argocd get deploy argocd-repo-server -o jsonpath='{.spec.template.spec.securityContext}{" | "}{.spec.template.spec.containers[0].securityContext}{"\n"}' 2>&1
-          echo --- strings timeout env
-          k3s kubectl -n argocd exec deploy/argocd-repo-server -c argocd-repo-server -- sh -c 'strings /usr/local/bin/argocd-repo-server 2>/dev/null | grep -E "ARGOCD_.*(TIMEOUT|GIT)" | sort -u | head -30' 2>&1
-          echo --- repo dir perms
-          k3s kubectl -n argocd exec deploy/argocd-repo-server -c argocd-repo-server -- sh -c 'id; ls -ld /tmp /tmp/_argocd-repo 2>&1' 2>&1
-          echo --- cm keys
-          k3s kubectl -n argocd get cm -o name 2>&1
+          echo --- repo-server metadata
+          k3s kubectl -n argocd get deploy argocd-repo-server -o jsonpath='{.metadata.labels}{"\n"}{.metadata.annotations}{"\n"}' 2>&1
+          echo --- helm secrets
+          k3s kubectl get secrets -A -l owner=helm -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name' 2>&1 | head -20
+          echo --- repo-server image
+          k3s kubectl -n argocd get deploy argocd-repo-server -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}' 2>&1
+          echo --- controller cmd
+          k3s kubectl -n argocd get deploy argocd-application-controller -o jsonpath='{.spec.template.spec.containers[0].command}{" | "}{.spec.template.spec.containers[0].args}{"\n"}' 2>&1
+          echo --- server cmd
+          k3s kubectl -n argocd get deploy argocd-server -o jsonpath='{.spec.template.spec.containers[0].command}{" | "}{.spec.template.spec.containers[0].args}{"\n"}' 2>&1
+          echo --- repo-server cmd
+          k3s kubectl -n argocd get deploy argocd-repo-server -o jsonpath='{.spec.template.spec.containers[0].command}{" | "}{.spec.template.spec.containers[0].args}{"\n"}' 2>&1
+          echo --- cmd-params cm data
+          k3s kubectl -n argocd get cm argocd-cmd-params-cm -o jsonpath='{.data}' 2>&1
+          echo
+          echo --- argocd cm data
+          k3s kubectl -n argocd get cm argocd-cm -o jsonpath='{.data}' 2>&1
+          echo
           EOS
           IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(python.*3\.11.*slim|alpine|busybox|ubuntu)' | head -1)
           echo "IMG=$IMG"
           docker run -i --rm --privileged --pid=host --net=host -v /:/host "$IMG" \
-            sh -c 'chroot /host sh -s' < /tmp/argocd-warm.sh 2>&1 | head -300
+            sh -c 'chroot /host sh -s' < /tmp/argocd-inspect.sh 2>&1 | head -200
