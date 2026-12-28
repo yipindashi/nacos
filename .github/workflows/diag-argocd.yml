@@ -32,7 +32,8 @@ jobs:
           echo --- controller args
           k3s kubectl -n argocd get deployment argocd-application-controller -o jsonpath='{.spec.template.spec.containers[0].args}{"\n"}' 2>&1
           EOS
+          ls -l /tmp/argocd-diag.sh
           IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(python.*3\.11.*slim|alpine|busybox|ubuntu)' | head -1)
           echo "IMG=$IMG"
-          docker run --rm --privileged --pid=host --net=host -v /:/host -v /tmp/argocd-diag.sh:/diag.sh:ro "$IMG" \
-            sh -c 'chroot /host sh /diag.sh' 2>&1 | head -300
+          docker run -i --rm --privileged --pid=host --net=host -v /:/host "$IMG" \
+            sh -c 'chroot /host sh -s' < /tmp/argocd-diag.sh 2>&1 | head -300
