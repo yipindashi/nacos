@@ -19,18 +19,18 @@ jobs:
         run: |
           cat > /tmp/diag.sh <<'SCRIPT'
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          echo --- init container status
-          k3s kubectl -n harbor get pod harbor-database-0 -o jsonpath='{range .status.initContainerStatuses[*]}{.name} restartCount={.restartCount} state={.state} lastState={.lastState}{"\n"}{end}' 2>&1
-          echo --- sts init container securityContext (current)
-          k3s kubectl -n harbor get sts harbor-database -o jsonpath='{.spec.template.spec.initContainers[*].name}{" "}{.spec.template.spec.initContainers[*].securityContext}{"\n"}' 2>&1
-          echo --- argocd apps mentioning harbor
-          k3s kubectl -n argocd get applications 2>&1 | head -20
-          echo --- harbor helm release secret
+          echo --- argocd apps
+          k3s kubectl -n argocd get applications 2>&1 | head -25
+          echo --- harbor helm release secrets
           k3s kubectl -n harbor get secret -l owner=helm,name=harbor 2>&1 | head -10
           echo --- helm binary
           find /usr /opt /home /root -maxdepth 4 -name helm -type f 2>/dev/null | head -5
-          echo --- harbor db last exit reason
-          k3s kubectl -n harbor get pod harbor-database-0 -o jsonpath='{range .status.containerStatuses[*]}{.name} restarts={.restartCount} lastTerm={.lastState.terminated.reason} exit={.lastState.terminated.exitCode} msg={.lastState.terminated.message}{"\n"}{end}' 2>&1
+          echo --- sts init securityContext
+          k3s kubectl -n harbor get sts harbor-database -o jsonpath='{.spec.template.spec.initContainers[*].name} {.spec.template.spec.initContainers[*].securityContext}{"\n"}' 2>&1
+          echo --- sts annotations
+          k3s kubectl -n harbor get sts harbor-database -o jsonpath='{.metadata.annotations}{"\n"}' 2>&1
+          echo --- harbor db restart count
+          k3s kubectl -n harbor get pod harbor-database-0 -o jsonpath='{.status.containerStatuses[*].restartCount}{"\n"}' 2>&1
           SCRIPT
 
       - name: Harbor db state inspection
