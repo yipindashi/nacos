@@ -1,4 +1,4 @@
-name: Diag Harbor health
+name: Diag Harbor database
 
 on:
   push:
@@ -15,43 +15,28 @@ jobs:
     runs-on: [self-hosted]
     timeout-minutes: 15
     steps:
-      - name: Harbor k3s inspection
+      - name: Harbor database inspection
         run: |
           set +e
           IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '(python.*3\.11.*slim|alpine|busybox|ubuntu)' | head -1)
           echo "IMG=$IMG"
           docker run --rm --privileged --pid=host --net=host -v /:/host "$IMG" chroot /host sh -c '
             export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-            echo --- harbor pods
-            k3s kubectl -n harbor get pods -o wide 2>&1 | head -40
-            echo --- harbor events
-            k3s kubectl -n harbor get events --sort-by=.lastTimestamp 2>&1 | tail -20
-            echo --- harbor pvc
-            k3s kubectl -n harbor get pvc 2>&1
-            echo --- registry df
-            k3s kubectl -n harbor exec deploy/harbor-registry -c registry -- df -h /storage 2>&1
-            k3s kubectl -n harbor exec deploy/harbor-registry -c registry -- df -i /storage 2>&1
-            echo --- registry logs
-            k3s kubectl -n harbor logs deploy/harbor-registry -c registry --tail=40 2>&1
-            echo --- core logs
-            k3s kubectl -n harbor logs deploy/harbor-core -c core --tail=40 2>&1
-            echo --- longhorn volumes
-            k3s kubectl -n longhorn-system get volumes.longhorn.io -o custom-columns=NAME:.metadata.name,SIZE:.spec.size,STATE:.status.state,ROBUST:.status.robustness,NODE:.status.currentNodeID 2>&1 | head -25
-            echo --- harbor repo sizes
-            k3s kubectl -n harbor exec deploy/harbor-registry -c registry -- du -sh /storage/docker/registry/v2/repositories/library/* 2>&1 | tail -20
-          ' 2>&1 | head -260
-      - name: Host docker inspection
-        run: |
-          set +e
-          echo --- docker harbor
-          docker ps -a --format '{{.Names}} | {{.Image}} | {{.Status}}' 2>&1 | grep -i harbor | head -20
-          echo --- containers matching harbor labels
-          docker ps -a --format '{{.Names}}' 2>&1 | head -40
-      - name: Harbor endpoint probe
-        run: |
-          set +e
-          for p in /api/v2.0/health /api/v2.0/systeminfo /v2/ ; do
-            echo "--- $p"
-            curl -sS -m 8 --noproxy '*' -o /tmp/probe.out -w "http %{http_code}\n" "http://10.20.30.1:30003$p"
-            head -c 300 /tmp/probe.out; echo
-          done
+            echo --- db pod
+            k3s kubectl -n harbor get pod harbor-database-0 -o wide 2>&1
+            echo --- db describe
+            k3s kubectl -n harbor describe pod harbor-database-0 2>&1 | tail -60
+            echo --- db previous logs
+            k3s kubectl -n harbor logs harbor-database-0 --previous --tail=80 2>&1
+            echo --- db current logs
+            k3s kubectl -n harbor logs harbor-database-0 --tail=60 2>&1
+            echo --- db svc endpoint
+            k3s kubectl -n harbor get svc harbor-database -o wide 2>&1
+            k3s kubectl -n harbor get endpoints harbor-database 2>&1
+            echo --- db pvc
+            k3s kubectl -n harbor describe pvc database-data-harbor-database-0 2>&1 | tail -25
+            echo --- node disk
+            df -h / /var/lib 2>&1
+            echo --- harbor statefulset
+            k3s kubectl -n harbor get sts harbor-database -o yaml 2>&1 | head -120
+          ' 2>&1 | head -400
